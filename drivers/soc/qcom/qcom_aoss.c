@@ -6,6 +6,7 @@
 #include <linux/debugfs.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/of.h>
 #include <linux/mailbox_client.h>
 #include <linux/module.h>
 #include <linux/of_platform.h>
@@ -573,6 +574,21 @@ static void qmp_debugfs_create(struct qmp *qmp)
 	}
 }
 
+/*
+ * Release the APSS CX/DDR mode-locked ("mol") holds that the bootloader
+ * leaves behind.  While these holds are set the AOP cannot collapse the CX
+ * and DDR resources during suspend-to-idle.
+ */
+static int qmp_release_apss_qos(struct qmp *qmp)
+{
+	int ret;
+
+	ret = qmp_send(qmp, "{class: cx_mol, res: cx, val: off}");
+	if (ret)
+		return ret;
+	return qmp_send(qmp, "{class: ddr_mol, res: ddr, val: off}");
+}
+
 static int qmp_probe(struct platform_device *pdev)
 {
 	struct qmp *qmp;
@@ -610,6 +626,16 @@ static int qmp_probe(struct platform_device *pdev)
 	ret = qmp_open(qmp);
 	if (ret < 0)
 		goto err_free_mbox;
+
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,release-apss-qos-holds")) {
+		ret = qmp_release_apss_qos(qmp);
+		if (ret)
+			dev_warn(&pdev->dev,
+				 "failed to release the APSS CX/DDR QoS holds: %d\n",
+				 ret);
+		else
+			dev_info(&pdev->dev, "released the APSS CX/DDR QoS holds\n");
+	}
 
 	ret = qmp_qdss_clk_add(qmp);
 	if (ret)
