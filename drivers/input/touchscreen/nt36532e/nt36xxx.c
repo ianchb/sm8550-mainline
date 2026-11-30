@@ -24,6 +24,7 @@
 #include <linux/seq_file.h>
 #include <linux/poll.h>
 #include <linux/power_supply.h>
+#include <linux/regulator/consumer.h>
 #include <linux/gpio/consumer.h>
 #include <linux/of_irq.h>
 #include <linux/unaligned.h>
@@ -1584,6 +1585,18 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	ts->client = client;
 	spi_set_drvdata(client, ts);
 
+	/*
+	 * VDD/VDDIO are shared with the nanosic keyboard MCU and are left on by
+	 * the bootloader.  Hold them for the lifetime of the driver so they can
+	 * be released across system sleep.
+	 */
+	ts->vdd = devm_regulator_get_optional(&client->dev, "vdd");
+	if (IS_ERR(ts->vdd))
+		ts->vdd = NULL;
+	ts->vddio = devm_regulator_get_optional(&client->dev, "vddio");
+	if (IS_ERR(ts->vddio))
+		ts->vddio = NULL;
+
 	//---prepare for spi parameter---
 	if (ts->client->controller->flags & SPI_CONTROLLER_HALF_DUPLEX) {
 		NVT_ERR("Full duplex not supported by master\n");
@@ -1739,6 +1752,15 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		goto err_create_thp_proc;
 	}
 
+	/*
+	 * Hold the rails now that probe cannot defer anymore, so the release in
+	 * nvt_ts_suspend() is balanced.
+	 */
+	if (ts->vddio && regulator_enable(ts->vddio) < 0)
+		NVT_ERR("failed to enable vddio\n");
+	if (ts->vdd && regulator_enable(ts->vdd) < 0)
+		NVT_ERR("failed to enable vdd\n");
+
 	bTouchIsAwake = 1;
 	NVT_LOG("end\n");
 
@@ -1816,6 +1838,10 @@ static void nvt_ts_remove(struct spi_device *client)
 	NVT_LOG("Removing driver...\n");
 
 	bTouchIsAwake = 0;
+	if (ts->vdd)
+		regulator_disable(ts->vdd);
+	if (ts->vddio)
+		regulator_disable(ts->vddio);
 	WRITE_ONCE(ts->thp_capture_enabled, false);
 	wake_up_interruptible(&ts->thp_stream_wait);
 	proc_remove(ts->thp_status_proc);
@@ -1931,6 +1957,16 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	else
 		NVT_ERR("IC state may error,caused by suspend/resume flow, please CHECK!!");
 
+	/*
+	 * Release the shared rails; if the keyboard MCU has been powered down
+	 * too, this cuts VDD/VDDIO for system sleep.  The controller is fully
+	 * re-initialised in nvt_ts_resume().
+	 */
+	if (ts->vdd)
+		regulator_disable(ts->vdd);
+	if (ts->vddio)
+		regulator_disable(ts->vddio);
+
 	NVT_LOG("end\n");
 	pm_relax(dev);
 
@@ -1964,6 +2000,13 @@ static int32_t nvt_ts_resume(struct device *dev)
 	NVT_LOG("start\n");
 
 	ts->ic_state = NVT_IC_RESUME_IN;
+
+	/* Rails were cut in suspend, so bring them back and let them settle. */
+	if (ts->vddio && regulator_enable(ts->vddio) < 0)
+		NVT_ERR("failed to enable vddio\n");
+	if (ts->vdd && regulator_enable(ts->vdd) < 0)
+		NVT_ERR("failed to enable vdd\n");
+	usleep_range(10000, 11000);
 
 	// please make sure display reset(RESX) sequence and mipi dsi cmds sent before this
 	if (nvt_update_firmware(ts->fw_name)) {

@@ -93,6 +93,8 @@ enum nvt_ic_state {
 	NVT_IC_INIT,
 };
 
+struct regulator;
+
 struct nvt_ts_data {
 	struct spi_device *client;
 	struct delayed_work nvt_fwu_work;
@@ -114,6 +116,9 @@ struct nvt_ts_data {
 	uint32_t irq_flags;
 	int32_t reset_gpio;
 	uint32_t reset_flags;
+	/* rails shared with the keyboard MCU, cut across system sleep */
+	struct regulator *vdd;
+	struct regulator *vddio;
 	struct mutex lock;
 	const struct nvt_ts_mem_map *mmap;
 	uint8_t hw_crc;
