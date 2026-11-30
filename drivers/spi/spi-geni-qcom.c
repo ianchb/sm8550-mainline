@@ -1161,9 +1161,14 @@ static int spi_geni_runtime_suspend(struct device *dev)
 {
 	struct spi_controller *spi = dev_get_drvdata(dev);
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
+	int ret;
 
-	return mas->dev_data->power_off ?
-	       mas->dev_data->power_off(&mas->se) : 0;
+	ret = mas->dev_data->power_off ? mas->dev_data->power_off(&mas->se) : 0;
+	if (ret)
+		return ret;
+
+	/* Release the QUP ICC votes so the config NOC can collapse in sleep. */
+	return geni_icc_disable(&mas->se);
 }
 
 static int spi_geni_runtime_resume(struct device *dev)
@@ -1171,6 +1176,10 @@ static int spi_geni_runtime_resume(struct device *dev)
 	struct spi_controller *spi = dev_get_drvdata(dev);
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
+
+	ret = geni_icc_enable(&mas->se);
+	if (ret)
+		return ret;
 
 	if (mas->dev_data->power_on) {
 		ret = mas->dev_data->power_on(&mas->se);
