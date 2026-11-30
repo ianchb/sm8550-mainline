@@ -35,6 +35,10 @@ struct panel_info {
 
 	struct gpio_desc *reset_gpio;
 	struct regulator_bulk_data supplies[3];
+	/* GPIO-switched rails that the bootloader leaves enabled */
+	struct regulator *vddi;
+	struct regulator *vddd;
+	struct regulator *vci;
 	struct mutex mode_lock;
 };
 
@@ -354,14 +358,63 @@ static void nt36532e_reset(struct panel_info *pinfo)
 	usleep_range(15000, 16000);
 }
 
+static void nt36532e_disable_gpio_rails(struct panel_info *pinfo)
+{
+	regulator_disable(pinfo->vci);
+	usleep_range(2000, 3000);
+	regulator_disable(pinfo->vddd);
+	usleep_range(2000, 3000);
+	regulator_disable(pinfo->vddi);
+}
+
+static int nt36532e_enable_gpio_rails(struct panel_info *pinfo)
+{
+	int ret;
+
+	ret = regulator_enable(pinfo->vddi);
+	if (ret) {
+		dev_err(pinfo->panel.dev, "failed to enable vddi: %d\n", ret);
+		return ret;
+	}
+	usleep_range(15000, 16000);
+
+	ret = regulator_enable(pinfo->vddd);
+	if (ret) {
+		dev_err(pinfo->panel.dev, "failed to enable vddd: %d\n", ret);
+		goto err_vddd;
+	}
+	usleep_range(2000, 3000);
+
+	ret = regulator_enable(pinfo->vci);
+	if (ret) {
+		dev_err(pinfo->panel.dev, "failed to enable vci: %d\n", ret);
+		goto err_vci;
+	}
+	usleep_range(2000, 3000);
+
+	return 0;
+
+err_vci:
+	regulator_disable(pinfo->vddd);
+err_vddd:
+	regulator_disable(pinfo->vddi);
+
+	return ret;
+}
+
 static int nt36532e_prepare(struct drm_panel *panel)
 {
 	struct panel_info *pinfo = to_panel_info(panel);
 	int ret;
 
+	ret = nt36532e_enable_gpio_rails(pinfo);
+	if (ret)
+		return ret;
+
 	ret = regulator_bulk_enable(ARRAY_SIZE(pinfo->supplies), pinfo->supplies);
 	if (ret < 0) {
 		dev_err(panel->dev, "failed to enable regulators: %d\n", ret);
+		nt36532e_disable_gpio_rails(pinfo);
 		return ret;
 	}
 
@@ -370,6 +423,7 @@ static int nt36532e_prepare(struct drm_panel *panel)
 	ret = pinfo->desc->init_sequence(pinfo);
 	if (ret < 0) {
 		regulator_bulk_disable(ARRAY_SIZE(pinfo->supplies), pinfo->supplies);
+		nt36532e_disable_gpio_rails(pinfo);
 		dev_err(panel->dev, "failed to initialize panel: %d\n", ret);
 		return ret;
 	}
@@ -399,6 +453,7 @@ static int nt36532e_unprepare(struct drm_panel *panel)
 
 	gpiod_set_value_cansleep(pinfo->reset_gpio, 1);
 	regulator_bulk_disable(ARRAY_SIZE(pinfo->supplies), pinfo->supplies);
+	nt36532e_disable_gpio_rails(pinfo);
 
 	return 0;
 }
@@ -595,6 +650,16 @@ static int nt36532e_probe(struct mipi_dsi_device *dsi)
 	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(pinfo->supplies), pinfo->supplies);
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "failed to get regulators\n");
+
+	pinfo->vddi = devm_regulator_get_optional(dev, "vddi");
+	if (IS_ERR(pinfo->vddi))
+		pinfo->vddi = NULL;
+	pinfo->vddd = devm_regulator_get_optional(dev, "vddd");
+	if (IS_ERR(pinfo->vddd))
+		pinfo->vddd = NULL;
+	pinfo->vci = devm_regulator_get_optional(dev, "vci");
+	if (IS_ERR(pinfo->vci))
+		pinfo->vci = NULL;
 
 	pinfo->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(pinfo->reset_gpio))
