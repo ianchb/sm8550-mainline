@@ -3996,7 +3996,29 @@ static int rx_macro_runtime_resume(struct device *dev)
 	return 0;
 }
 
+static int __maybe_unused rx_macro_system_suspend(struct device *dev)
+{
+	struct rx_macro *rx = dev_get_drvdata(dev);
+	int ret;
+
+	ret = pm_runtime_force_suspend(dev);
+	if (!ret)
+		lpass_macro_pds_suspend(rx->pds);
+
+	return ret;
+}
+
+static int __maybe_unused rx_macro_system_resume(struct device *dev)
+{
+	struct rx_macro *rx = dev_get_drvdata(dev);
+
+	lpass_macro_pds_resume(rx->pds);
+
+	return pm_runtime_force_resume(dev);
+}
+
 static const struct dev_pm_ops rx_macro_pm_ops = {
+	SYSTEM_SLEEP_PM_OPS(rx_macro_system_suspend, rx_macro_system_resume)
 	RUNTIME_PM_OPS(rx_macro_runtime_suspend, rx_macro_runtime_resume, NULL)
 };
 

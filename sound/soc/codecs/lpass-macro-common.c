@@ -70,6 +70,32 @@ void lpass_macro_pds_exit(struct lpass_macro *pds)
 }
 EXPORT_SYMBOL_GPL(lpass_macro_pds_exit);
 
+/*
+ * The macro and dcodec power domains are held for the lifetime of the codec
+ * so that register access always works. Drop those references over system
+ * sleep: otherwise the ADSP keeps LPASS powered (and refuses to enter its
+ * deepest low-power state) even when every macro is runtime suspended.
+ * The macros are already cache-only at this point; resume reacquires the
+ * references before the regmap is synced.
+ */
+void lpass_macro_pds_suspend(struct lpass_macro *pds)
+{
+	if (pds) {
+		pm_runtime_put_sync(pds->macro_pd);
+		pm_runtime_put_sync(pds->dcodec_pd);
+	}
+}
+EXPORT_SYMBOL_GPL(lpass_macro_pds_suspend);
+
+void lpass_macro_pds_resume(struct lpass_macro *pds)
+{
+	if (pds) {
+		pm_runtime_get_sync(pds->macro_pd);
+		pm_runtime_get_sync(pds->dcodec_pd);
+	}
+}
+EXPORT_SYMBOL_GPL(lpass_macro_pds_resume);
+
 void lpass_macro_set_codec_version(enum lpass_codec_version version)
 {
 	guard(mutex)(&lpass_codec_mutex);
