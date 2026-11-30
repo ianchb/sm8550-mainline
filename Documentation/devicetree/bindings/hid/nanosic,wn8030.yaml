@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/hid/nanosic,wn8030.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Nanosic WN8030 keyboard MCU
+
+maintainers:
+  - adonix42 <elizabethcook7468@gmail.com>
+
+description:
+  The Nanosic WN8030 is a keyboard/touchpad MCU connected over I2C.
+
+properties:
+  compatible:
+    const: nanosic,wn8030-sheng
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  reset-gpios:
+    maxItems: 1
+
+  sleep-gpios:
+    maxItems: 1
+
+  status-gpios:
+    maxItems: 1
+
+  vddio-supply:
+    description: I/O supply, shared with other peripherals.
+  dvdd-supply:
+    description: Digital supply, shared with other peripherals.
+
+required:
+  - compatible
+  - reg
+  - interrupts
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        keyboard@4c {
+            compatible = "nanosic,wn8030-sheng";
+            reg = <0x4c>;
+            interrupts-extended = <&tlmm 62 IRQ_TYPE_EDGE_RISING>;
+            reset-gpios = <&tlmm 58 GPIO_ACTIVE_LOW>;
+            sleep-gpios = <&tlmm 57 GPIO_ACTIVE_LOW>;
+            status-gpios = <&tlmm 56 GPIO_ACTIVE_HIGH>;
+            vddio-supply = <&vreg_l12b>;
+            dvdd-supply = <&vreg_l13b>;
+        };
+    };
