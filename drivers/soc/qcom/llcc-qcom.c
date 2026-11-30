@@ -3329,7 +3329,7 @@ static const struct llcc_slice_config sm8550_data[] =  {
 		.max_cap = 1792,
 		.priority = 7,
 		.fixed_size = true,
-		.bonus_ways = 0xfe00,
+		.res_ways = 0xfe00,
 		.cache_mode = 0,
 	}, {
 		.usecase_id = LLCC_ISLAND4,
@@ -3337,7 +3337,7 @@ static const struct llcc_slice_config sm8550_data[] =  {
 		.max_cap = 256,
 		.priority = 7,
 		.fixed_size = true,
-		.bonus_ways = 0x10000,
+		.res_ways = 0x10000,
 		.cache_mode = 0,
 	}, {
 		.usecase_id = LLCC_CAMEXP2,
