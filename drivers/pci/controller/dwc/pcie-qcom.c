@@ -2381,6 +2381,29 @@ err_pm_runtime_put:
 	return ret;
 }
 
+static int qcom_pcie_check_downstream_d3hot(struct pci_dev *dev, void *data)
+{
+	bool *d3hot = data;
+
+	if (!dev->dev.driver && !pci_is_enabled(dev))
+		return 0;
+
+	/* Bridges may legitimately stay in D0; only endpoints must be down. */
+	if (!pci_is_bridge(dev) && dev->current_state != PCI_D3hot)
+		*d3hot = false;
+
+	return 0;
+}
+
+static bool qcom_pcie_downstream_d3hot(struct dw_pcie *pci)
+{
+	bool d3hot = true;
+
+	pci_walk_bus(pci->pp.bridge->bus, qcom_pcie_check_downstream_d3hot, &d3hot);
+
+	return d3hot;
+}
+
 static int qcom_pcie_suspend_noirq(struct device *dev)
 {
 	struct qcom_pcie *pcie;
@@ -2394,7 +2417,32 @@ static int qcom_pcie_suspend_noirq(struct device *dev)
 	if (ret)
 		return ret;
 
+	/*
+	 * The DesignWare core refuses to stop the link when the root port is
+	 * left in D0, which is what happens on boards where the root port has
+	 * no platform power state: the controller, its PHY and clocks, and the
+	 * attached endpoint then stay powered through suspend-to-idle.  If all
+	 * downstream devices have reached D3hot, stop the link and release the
+	 * controller anyway.  Wakeup is out of band (WAKE# GPIO), so genpd can
+	 * power the domain down.
+	 */
+	if (!pcie->pci->suspended && qcom_pcie_downstream_d3hot(pcie->pci)) {
+		device_set_out_band_wakeup(dev);
+		dw_pcie_stop_link(pcie->pci);
+		if (pcie->pci->pp.ops->deinit)
+			pcie->pci->pp.ops->deinit(&pcie->pci->pp);
+		pcie->pci->suspended = true;
+	}
+
 	if (pcie->pci->suspended) {
+		/*
+		 * A wakeup-enabled downstream device can propagate its wakeup
+		 * path here even after the link and PHY have been stopped.
+		 * Wakeup is out of band in this state, so genpd can power off
+		 * the controller's domain despite the inherited wakeup path.
+		 */
+		device_set_out_band_wakeup(dev);
+
 		ret = icc_disable(pcie->icc_mem);
 		if (ret)
 			dev_err(dev, "Failed to disable PCIe-MEM interconnect path: %d\n", ret);
