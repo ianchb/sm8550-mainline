@@ -213,6 +213,22 @@ static int rpmh_regulator_send_request(struct rpmh_vreg *vreg,
 		ret = rpmh_write_async(vreg->dev, RPMH_ACTIVE_ONLY_STATE, cmd,
 					1);
 
+	/*
+	 * Mirror the request into the RPMh sleep set.  RPMh applies the sleep
+	 * set while the application processor is suspended; without an
+	 * explicit sleep vote it keeps whatever the bootloader programmed,
+	 * which leaves rails that Linux turned off still powered across
+	 * suspend-to-idle.
+	 */
+	if (!ret) {
+		ret = rpmh_write(vreg->dev, RPMH_SLEEP_STATE, cmd, 1);
+		if (ret) {
+			dev_warn_once(vreg->dev,
+				      "failed to update sleep vote: %d\n", ret);
+			ret = 0;
+		}
+	}
+
 	return ret;
 }
 
