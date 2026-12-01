@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/panel/novatek,nt36532e.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Novatek NT36532E-based MIPI-DSI panels
+
+maintainers:
+  - adonix42 <elizabethcook7468@gmail.com>
+
+description:
+  The Novatek NT36532E is a MIPI-DSI display driver IC.  Panels using it are
+  described with a device-specific compatible followed by the controller
+  compatible.
+
+properties:
+  compatible:
+    items:
+      - enum:
+          - xiaomi,sheng-nt36532e
+      - const: novatek,nt36532e
+
+  reg:
+    maxItems: 1
+
+  vddio-supply:
+    description: I/O supply
+  avdd-supply:
+    description: Analog positive supply
+  avee-supply:
+    description: Analog negative supply
+  vddi-supply:
+    description: GPIO-switched I/O supply
+  vddd-supply:
+    description: GPIO-switched digital supply
+  vci-supply:
+    description: GPIO-switched analog supply
+
+  reset-gpios:
+    maxItems: 1
+
+  backlight: true
+
+  ports:
+    $ref: /schemas/graph.yaml#/properties/ports
+
+    properties:
+      port@0:
+        $ref: /schemas/graph.yaml#/properties/port
+      port@1:
+        $ref: /schemas/graph.yaml#/properties/port
+
+    required:
+      - port@0
+
+required:
+  - compatible
+  - reg
+  - vddio-supply
+  - avdd-supply
+  - avee-supply
+  - reset-gpios
+  - ports
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    dsi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        panel@0 {
+            compatible = "xiaomi,sheng-nt36532e", "novatek,nt36532e";
+            reg = <0>;
+            vddio-supply = <&vreg_l8c>;
+            avdd-supply = <&vreg_bob1>;
+            avee-supply = <&vreg_bob2>;
+            reset-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
+
+            ports {
+                #address-cells = <1>;
+                #size-cells = <0>;
+
+                port@0 {
+                    reg = <0>;
+                    endpoint {
+                        remote-endpoint = <&dsi0_out>;
+                    };
+                };
+            };
+        };
+    };

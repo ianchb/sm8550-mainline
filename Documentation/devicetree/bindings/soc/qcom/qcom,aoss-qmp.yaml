@@ -73,6 +73,16 @@ properties:
       Reference to the mailbox representing the outgoing doorbell in APCS for
       this client, as described in mailbox/mailbox.txt
 
+  qcom,release-apss-qos-holds:
+    type: boolean
+    description: |
+      Release the APSS mode-locked (mol) holds on the CX and DDR resources
+      that the bootloader leaves behind.  The AOP cannot collapse CX or DDR
+      in suspend-to-idle while these holds are set.  When present, the driver
+      sends the AOP the two QMP messages that release the holds during probe:
+      class cx_mol with resource cx set to off, and class ddr_mol with
+      resource ddr set to off.
+
   "#clock-cells":
     const: 0
     description:

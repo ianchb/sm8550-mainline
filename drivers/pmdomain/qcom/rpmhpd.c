@@ -953,8 +953,9 @@ static void to_active_sleep(struct rpmhpd *pd, unsigned int corner,
  * ACTIVE_ONLY votes (which take effect immediately), as WAKE_ONLY votes
  * (applied by RPMh on system wakeup) and as SLEEP votes (applied by RPMh
  * on system sleep).
- * We send ACTIVE_ONLY votes for resources without any peers. For others,
- * which have an active only peer, all 3 votes are sent.
+ * Active-only resources without a peer only get the ACTIVE_ONLY vote; every
+ * other resource gets all 3 votes so that the RPMh sleep set reflects what
+ * Linux asked for instead of the bootloader's stale values.
  */
 static int rpmhpd_aggregate_corner(struct rpmhpd *pd, unsigned int corner)
 {
@@ -988,21 +989,27 @@ static int rpmhpd_aggregate_corner(struct rpmhpd *pd, unsigned int corner)
 
 	pd->active_corner = active_corner;
 
-	if (peer) {
+	if (peer)
 		peer->active_corner = active_corner;
 
-		ret = rpmhpd_send_corner(pd, RPMH_WAKE_ONLY_STATE,
-					 active_corner, false);
-		if (ret)
-			return ret;
+	/*
+	 * Active-only resources without a peer have no meaningful sleep state,
+	 * so they only ever get the active vote.  For everything else program
+	 * the wake and sleep sets as well: peerless resources (EBI/DDR, GFX,
+	 * LCX, LMX, NSP) used to be left with whatever sleep vote the
+	 * bootloader had programmed, and for EBI that can keep DDR out of
+	 * self-refresh across suspend-to-idle.
+	 */
+	if (!peer && pd->active_only)
+		return ret;
 
-		sleep_corner = max(this_sleep_corner, peer_sleep_corner);
+	ret = rpmhpd_send_corner(pd, RPMH_WAKE_ONLY_STATE, active_corner, false);
+	if (ret)
+		return ret;
 
-		return rpmhpd_send_corner(pd, RPMH_SLEEP_STATE, sleep_corner,
-					  false);
-	}
+	sleep_corner = max(this_sleep_corner, peer_sleep_corner);
 
-	return ret;
+	return rpmhpd_send_corner(pd, RPMH_SLEEP_STATE, sleep_corner, false);
 }
 
 static int rpmhpd_power_on(struct generic_pm_domain *domain)

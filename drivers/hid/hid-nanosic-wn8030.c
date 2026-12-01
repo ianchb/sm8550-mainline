@@ -50,6 +50,7 @@ struct nanosic_wn8030 {
 	struct mutex conn_mutex;
 	struct delayed_work wake_worker;
 	struct work_struct input_state_work;
+	struct work_struct reload_work;
 	struct input_handler hall_handler;
 	struct input_handle hall_handle;
 
@@ -1042,6 +1043,8 @@ exit:
 	return ret;
 }
 
+static void nanosic_wn8030_reload_work(struct work_struct *work);
+
 static int nanosic_wn8030_power_on(struct nanosic_wn8030 *nanosic)
 {
 	int ret;
@@ -1454,6 +1457,7 @@ static int nanosic_wn8030_probe(struct i2c_client *client)
 
 	INIT_DELAYED_WORK(&nanosic->wake_worker, nanosic_wn8030_wake_worker);
 	INIT_WORK(&nanosic->input_state_work, nanosic_wn8030_input_state_work);
+	INIT_WORK(&nanosic->reload_work, nanosic_wn8030_reload_work);
 	nanosic->userspace_angle_enabled = true;
 	nanosic->input_enabled = true;
 	nanosic->hall_handler.event = nanosic_wn8030_hall_event;
@@ -1583,28 +1587,46 @@ static void nanosic_wn8030_remove(struct i2c_client *client)
 	nanosic_wn8030_power_off(nanosic);
 }
 
-static int nanosic_wn8030_resume(struct device *dev)
+/*
+ * Reloading the MCU firmware takes seconds over I2C.  Run it off the system
+ * resume path so the display (which resumes after us) is not delayed - the
+ * rails are already back and the touch controller resumes on its own.
+ */
+static void nanosic_wn8030_reload_work(struct work_struct *work)
 {
-	struct nanosic_wn8030 *nanosic = dev_get_drvdata(dev);
+	struct nanosic_wn8030 *nanosic =
+		container_of(work, struct nanosic_wn8030, reload_work);
+	int ret;
 
-	enable_irq(nanosic->client->irq);
-
-	gpiod_set_value_cansleep(nanosic->sleep_gpio, 0);
-	msleep(25);
-
-	if (READ_ONCE(nanosic->suspended)) {
-		dev_warn(dev, "timeout waiting for chip resume. Reseting chip...\n");
-		gpiod_set_value_cansleep(nanosic->reset_gpio, 1);
-		msleep(10);
-		gpiod_set_value_cansleep(nanosic->reset_gpio, 0);
-		msleep(20);
-		WRITE_ONCE(nanosic->suspended, false);
-		return nanosic_wn8030_load_fw(nanosic);
-	}
+	ret = nanosic_wn8030_load_fw(nanosic);
+	if (ret)
+		dev_err(nanosic->dev, "failed to reload firmware after power cycle: %d\n",
+			ret);
 
 	/* Wake up keyboard after MCU exits sleep */
 	nanosic_wn8030_set_kb_power(nanosic, true);
 	schedule_work(&nanosic->input_state_work);
+}
+
+static int nanosic_wn8030_resume(struct device *dev)
+{
+	struct nanosic_wn8030 *nanosic = dev_get_drvdata(dev);
+	int ret;
+
+	enable_irq(nanosic->client->irq);
+
+	/*
+	 * The shared VDDIO/DVDD rails were cut in suspend, so the MCU starts
+	 * from its bootrom again.  Bring the rails and the MCU back here (fast,
+	 * and the touch controller needs the rails too) and defer the slow
+	 * firmware download to a workqueue.
+	 */
+	ret = nanosic_wn8030_power_on(nanosic);
+	if (ret)
+		return ret;
+
+	WRITE_ONCE(nanosic->suspended, false);
+	schedule_work(&nanosic->reload_work);
 
 	return 0;
 }
@@ -1616,10 +1638,15 @@ static int nanosic_wn8030_suspend(struct device *dev)
 	WRITE_ONCE(nanosic->suspended, true);
 	disable_irq(nanosic->client->irq);
 	cancel_delayed_work_sync(&nanosic->wake_worker);
+	cancel_work_sync(&nanosic->reload_work);
 	cancel_work_sync(&nanosic->input_state_work);
 
-	gpiod_set_value_cansleep(nanosic->sleep_gpio, 1);
-	msleep(10);
+	/*
+	 * Put the MCU to sleep and release the shared rails; the touch
+	 * controller releases them too, so the rail can be cut for system
+	 * sleep.  Both chips are re-initialised on resume.
+	 */
+	nanosic_wn8030_power_off(nanosic);
 
 	return 0;
 }

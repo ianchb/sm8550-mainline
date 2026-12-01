@@ -1492,6 +1492,9 @@ static const struct qcom_icc_desc sm8550_aggre1_noc = {
 	.bcms = aggre1_noc_bcms,
 	.num_bcms = ARRAY_SIZE(aggre1_noc_bcms),
 	.qos_requires_clocks = true,
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static struct qcom_icc_bcm * const aggre2_noc_bcms[] = {
@@ -1525,6 +1528,9 @@ static const struct qcom_icc_desc sm8550_aggre2_noc = {
 	.bcms = aggre2_noc_bcms,
 	.num_bcms = ARRAY_SIZE(aggre2_noc_bcms),
 	.qos_requires_clocks = true,
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static struct qcom_icc_bcm * const clk_virt_bcms[] = {
@@ -1547,6 +1553,9 @@ static const struct qcom_icc_desc sm8550_clk_virt = {
 	.num_nodes = ARRAY_SIZE(clk_virt_nodes),
 	.bcms = clk_virt_bcms,
 	.num_bcms = ARRAY_SIZE(clk_virt_bcms),
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static struct qcom_icc_bcm * const config_noc_bcms[] = {
@@ -1607,6 +1616,9 @@ static const struct qcom_icc_desc sm8550_config_noc = {
 	.num_nodes = ARRAY_SIZE(config_noc_nodes),
 	.bcms = config_noc_bcms,
 	.num_bcms = ARRAY_SIZE(config_noc_bcms),
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static struct qcom_icc_bcm * const cnoc_main_bcms[] = {
@@ -1631,6 +1643,9 @@ static const struct qcom_icc_desc sm8550_cnoc_main = {
 	.num_nodes = ARRAY_SIZE(cnoc_main_nodes),
 	.bcms = cnoc_main_bcms,
 	.num_bcms = ARRAY_SIZE(cnoc_main_bcms),
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static struct qcom_icc_bcm * const gem_noc_bcms[] = {
@@ -1670,6 +1685,9 @@ static const struct qcom_icc_desc sm8550_gem_noc = {
 	.num_nodes = ARRAY_SIZE(gem_noc_nodes),
 	.bcms = gem_noc_bcms,
 	.num_bcms = ARRAY_SIZE(gem_noc_bcms),
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static struct qcom_icc_bcm * const lpass_ag_noc_bcms[] = {
@@ -1685,6 +1703,9 @@ static const struct qcom_icc_desc sm8550_lpass_ag_noc = {
 	.num_nodes = ARRAY_SIZE(lpass_ag_noc_nodes),
 	.bcms = lpass_ag_noc_bcms,
 	.num_bcms = ARRAY_SIZE(lpass_ag_noc_bcms),
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static struct qcom_icc_bcm * const lpass_lpiaon_noc_bcms[] = {
@@ -1701,6 +1722,9 @@ static const struct qcom_icc_desc sm8550_lpass_lpiaon_noc = {
 	.num_nodes = ARRAY_SIZE(lpass_lpiaon_noc_nodes),
 	.bcms = lpass_lpiaon_noc_bcms,
 	.num_bcms = ARRAY_SIZE(lpass_lpiaon_noc_bcms),
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static struct qcom_icc_bcm * const lpass_lpicx_noc_bcms[] = {
@@ -1716,6 +1740,9 @@ static const struct qcom_icc_desc sm8550_lpass_lpicx_noc = {
 	.num_nodes = ARRAY_SIZE(lpass_lpicx_noc_nodes),
 	.bcms = lpass_lpicx_noc_bcms,
 	.num_bcms = ARRAY_SIZE(lpass_lpicx_noc_bcms),
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static struct qcom_icc_bcm * const mc_virt_bcms[] = {
@@ -1733,6 +1760,9 @@ static const struct qcom_icc_desc sm8550_mc_virt = {
 	.num_nodes = ARRAY_SIZE(mc_virt_nodes),
 	.bcms = mc_virt_bcms,
 	.num_bcms = ARRAY_SIZE(mc_virt_bcms),
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static struct qcom_icc_bcm * const mmss_noc_bcms[] = {
@@ -1770,6 +1800,9 @@ static const struct qcom_icc_desc sm8550_mmss_noc = {
 	.num_nodes = ARRAY_SIZE(mmss_noc_nodes),
 	.bcms = mmss_noc_bcms,
 	.num_bcms = ARRAY_SIZE(mmss_noc_bcms),
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static struct qcom_icc_bcm * const nsp_noc_bcms[] = {
@@ -1786,6 +1819,9 @@ static const struct qcom_icc_desc sm8550_nsp_noc = {
 	.num_nodes = ARRAY_SIZE(nsp_noc_nodes),
 	.bcms = nsp_noc_bcms,
 	.num_bcms = ARRAY_SIZE(nsp_noc_bcms),
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static struct qcom_icc_bcm * const pcie_anoc_bcms[] = {
@@ -1815,6 +1851,9 @@ static const struct qcom_icc_desc sm8550_pcie_anoc = {
 	.bcms = pcie_anoc_bcms,
 	.num_bcms = ARRAY_SIZE(pcie_anoc_bcms),
 	.qos_requires_clocks = true,
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static struct qcom_icc_bcm * const system_noc_bcms[] = {
@@ -1847,6 +1886,9 @@ static const struct qcom_icc_desc sm8550_system_noc = {
 	.num_nodes = ARRAY_SIZE(system_noc_nodes),
 	.bcms = system_noc_bcms,
 	.num_bcms = ARRAY_SIZE(system_noc_bcms),
+	.init_floor_bcm = "SN0",
+	.init_floor_buckets = BIT(QCOM_ICC_BUCKET_SLEEP),
+	.init_floor_value = 1,
 };
 
 static const struct of_device_id qnoc_of_match[] = {

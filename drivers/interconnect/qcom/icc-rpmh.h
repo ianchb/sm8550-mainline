@@ -10,6 +10,8 @@
 #include <dt-bindings/interconnect/qcom,icc.h>
 #include <linux/regmap.h>
 
+struct qcom_icc_desc;
+
 #define to_qcom_provider(_provider) \
 	container_of(_provider, struct qcom_icc_provider, provider)
 
@@ -37,6 +39,7 @@ struct qcom_icc_provider {
 	struct regmap *regmap;
 	struct clk_bulk_data *clks;
 	int num_clks;
+	const struct qcom_icc_desc *desc;
 };
 
 /**
@@ -154,6 +157,18 @@ struct qcom_icc_desc {
 	struct qcom_icc_bcm * const *bcms;
 	size_t num_bcms;
 	bool qos_requires_clocks;
+
+	/*
+	 * Optional initial bandwidth floor policy used by
+	 * qcom_icc_aggregate().  When @init_floor_bcm is set the core's
+	 * INT_MAX init floor is kept only for nodes that use that BCM, in the
+	 * buckets in @init_floor_buckets, clamped to @init_floor_value
+	 * (0 keeps the INT_MAX value).  When it is NULL the floor is kept in
+	 * every bucket, which is the legacy behaviour.
+	 */
+	const char *init_floor_bcm;
+	u32 init_floor_buckets;
+	u32 init_floor_value;
 };
 
 int qcom_icc_aggregate(struct icc_node *node, u32 tag, u32 avg_bw,

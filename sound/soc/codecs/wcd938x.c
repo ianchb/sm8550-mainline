@@ -151,6 +151,7 @@ struct wcd938x_priv {
 	struct device *rxdev;
 	struct device_node *rxnode, *txnode;
 	struct regmap *regmap;
+	struct regulator_bulk_data *supplies;
 	struct mutex micb_lock;
 	/* mbhc module */
 	struct wcd_mbhc *wcd_mbhc;
@@ -3229,10 +3230,23 @@ static int wcd938x_populate_dt_data(struct wcd938x_priv *wcd938x, struct device 
 
 	cfg->swap_gnd_mic = wcd938x_swap_gnd_mic;
 
-	ret = devm_regulator_bulk_get_enable(dev, ARRAY_SIZE(wcd938x_supplies),
-					     wcd938x_supplies);
+	wcd938x->supplies = devm_kcalloc(dev, ARRAY_SIZE(wcd938x_supplies),
+					 sizeof(*wcd938x->supplies), GFP_KERNEL);
+	if (!wcd938x->supplies)
+		return -ENOMEM;
+
+	for (int i = 0; i < ARRAY_SIZE(wcd938x_supplies); i++)
+		wcd938x->supplies[i].supply = wcd938x_supplies[i];
+
+	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(wcd938x_supplies),
+				      wcd938x->supplies);
 	if (ret)
-		return dev_err_probe(dev, ret, "Failed to get and enable supplies\n");
+		return dev_err_probe(dev, ret, "Failed to get supplies\n");
+
+	ret = regulator_bulk_enable(ARRAY_SIZE(wcd938x_supplies),
+				    wcd938x->supplies);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to enable supplies\n");
 
 	ret = wcd_dt_parse_micbias_info(&wcd938x->common);
 	if (ret)
@@ -3513,6 +3527,49 @@ static int wcd938x_probe(struct platform_device *pdev)
 	return 0;
 }
 
+/*
+ * The codec's rails are shared with the eUSB2 repeater and the Type-C switch.
+ * Release them in late suspend so those rails can be cut for system sleep, and
+ * restore the register state from the regmap cache on the way back.  The cache
+ * (REGCACHE_MAPLE with reg_defaults) makes a full power cycle safe.
+ */
+static int __maybe_unused wcd938x_suspend_late(struct device *dev)
+{
+	struct wcd938x_priv *wcd938x = dev_get_drvdata(dev);
+	int ret;
+
+	ret = regulator_bulk_disable(ARRAY_SIZE(wcd938x_supplies),
+				     wcd938x->supplies);
+	if (ret)
+		return ret;
+
+	/*
+	 * The SoundWire slave marks the regmap dirty and syncs it on resume,
+	 * so the register state survives the power cycle.
+	 */
+
+	return 0;
+}
+
+static int __maybe_unused wcd938x_resume_early(struct device *dev)
+{
+	struct wcd938x_priv *wcd938x = dev_get_drvdata(dev);
+	int ret;
+
+	ret = regulator_bulk_enable(ARRAY_SIZE(wcd938x_supplies),
+				    wcd938x->supplies);
+	if (ret)
+		return ret;
+
+	usleep_range(1000, 1100);
+
+	return 0;
+}
+
+static const struct dev_pm_ops wcd938x_pm_ops = {
+	SET_LATE_SYSTEM_SLEEP_PM_OPS(wcd938x_suspend_late, wcd938x_resume_early)
+};
+
 static void wcd938x_remove(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -3544,6 +3601,7 @@ static struct platform_driver wcd938x_codec_driver = {
 		.name = "wcd938x_codec",
 		.of_match_table = of_match_ptr(wcd938x_dt_match),
 		.suppress_bind_attrs = true,
+		.pm = pm_sleep_ptr(&wcd938x_pm_ops),
 	},
 };
 

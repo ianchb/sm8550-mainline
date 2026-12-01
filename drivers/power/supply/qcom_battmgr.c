@@ -2363,6 +2363,27 @@ out_complete:
 	complete(&battmgr->ack);
 }
 
+/*
+ * Only a charger attach/detach is worth waking the system for; the periodic
+ * battery status notifications are held back by pmic_glink and must not wake
+ * it.  pmic_glink calls this filter for each notification while the battery
+ * manager device may wake the system.
+ */
+static bool qcom_battmgr_is_charger_notification(const void *data, size_t len, void *priv)
+{
+	const struct qcom_battmgr_message *msg = data;
+	unsigned int notification;
+
+	if (len < sizeof(msg->hdr) + sizeof(msg->notification))
+		return false;
+	if (le32_to_cpu(msg->hdr.opcode) != BATTMGR_NOTIFICATION)
+		return false;
+
+	notification = le32_to_cpu(msg->notification) & 0xff;
+
+	return notification == NOTIF_USB_PROPERTY || notification == NOTIF_WLS_PROPERTY;
+}
+
 static void qcom_battmgr_callback(const void *data, size_t len, void *priv)
 {
 	const struct pmic_glink_hdr *hdr = data;
@@ -2444,6 +2465,20 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
 	psy_cfg_supply.fwnode = dev_fwnode(&adev->dev);
 	psy_cfg_supply.supplied_to = qcom_battmgr_battery;
 	psy_cfg_supply.num_supplicants = 1;
+
+	/*
+	 * The charger firmware sends a notification on every change, and
+	 * power_supply_changed() reports each one as a wakeup event, which
+	 * aborts suspend-to-idle within minutes. Those updates aren't a reason
+	 * to wake the system.
+	 */
+	psy_cfg.no_wakeup_source = true;
+	/*
+	 * Keep the wakeup source on the AC/USB/WLS supplies: an attach is what
+	 * wakes the system to start charging (the pmic_glink deferral lets the
+	 * USB property notification through), while the battery status
+	 * notifications that used to abort suspend-to-idle stay muted.
+	 */
 
 	mutex_init(&battmgr->lock);
 	init_completion(&battmgr->ack);
@@ -2534,6 +2569,18 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
 						       battmgr);
 	if (IS_ERR(battmgr->client))
 		return PTR_ERR(battmgr->client);
+
+	/*
+	 * Let pmic_glink wake the system when a charger attach notification
+	 * arrives during suspend-to-idle, so the charger stack runs and
+	 * charging actually starts instead of the device sleeping until the
+	 * power key.
+	 */
+	ret = devm_device_init_wakeup(dev);
+	if (ret)
+		return ret;
+	pmic_glink_client_set_wakeup_filter(battmgr->client,
+					    qcom_battmgr_is_charger_notification);
 
 	pmic_glink_client_register(battmgr->client);
 
