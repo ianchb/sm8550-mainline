@@ -1306,6 +1306,7 @@
 
 		interrupt-parent = <&tlmm>;
 		interrupts = <62 IRQ_TYPE_EDGE_RISING>;
+		wakeup-source;
 
 		reset-gpios = <&tlmm 58 GPIO_ACTIVE_LOW>;
 		sleep-gpios = <&tlmm 57 GPIO_ACTIVE_LOW>;
