@@ -1217,6 +1217,44 @@ static void dsi_wait4video_done(struct msm_dsi_host *msm_host)
 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_VIDEO_DONE, 0);
 }
 
+static bool dsi_use_dma_schedule(struct msm_dsi_host *msm_host)
+{
+	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
+	const struct drm_display_mode *mode = msm_host->mode;
+
+	if (!(msm_host->mode_flags & MIPI_DSI_MODE_VIDEO) ||
+	    !msm_host->power_on || !msm_host->enabled || !mode ||
+	    mode->vsync_start <= mode->vdisplay)
+		return false;
+
+	if (cfg_hnd->major != MSM_DSI_VER_MAJOR_6G ||
+	    cfg_hnd->minor < MSM_DSI_6G_VER_MINOR_V2_2_1)
+		return false;
+
+	return !!(dsi_read(msm_host, REG_DSI_STATUS0) &
+		  DSI_STATUS0_VIDEO_MODE_ENGINE_BUSY);
+}
+
+static void dsi_schedule_dma_cmd(struct msm_dsi_host *msm_host)
+{
+	const struct drm_display_mode *mode = msm_host->mode;
+	u32 line_no;
+
+	if (!dsi_use_dma_schedule(msm_host))
+		return;
+
+	/*
+	 * Schedule video-mode command DMA at the first line of VFP, matching
+	 * Qualcomm DSI 6G v2.2+ hardware command scheduling, so panel commands
+	 * issued during active scan-out land inside the current frame's VBLANK
+	 * instead of waiting for VIDEO_DONE + 4ms into the next frame.
+	 */
+	line_no = (mode->vtotal - mode->vsync_start) + mode->vdisplay + 1;
+	dsi_write(msm_host, REG_DSI_DMA_SCHEDULE_CTRL,
+		  DSI_DMA_SCHEDULE_CTRL_ENABLE |
+		  DSI_DMA_SCHEDULE_CTRL_LINE_NO(line_no));
+}
+
 static void dsi_wait4video_eng_busy(struct msm_dsi_host *msm_host)
 {
 	u32 data;
@@ -1462,7 +1500,8 @@ static int dsi_cmd_dma_tx(struct msm_dsi_host *msm_host, int len)
 
 	reinit_completion(&msm_host->dma_comp);
 
-	dsi_wait4video_eng_busy(msm_host);
+	if (!dsi_use_dma_schedule(msm_host))
+		dsi_wait4video_eng_busy(msm_host);
 
 	triggered = msm_dsi_manager_cmd_xfer_trigger(
 						msm_host->id, dma_base, len);
@@ -2226,6 +2265,9 @@ void msm_dsi_host_xfer_restore(struct mipi_dsi_host *host,
 	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
 
 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_CMD_DMA_DONE, 0);
+	if (cfg_hnd->major == MSM_DSI_VER_MAJOR_6G &&
+	    cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V2_2_1)
+		dsi_write(msm_host, REG_DSI_DMA_SCHEDULE_CTRL, 0);
 	dsi_write(msm_host, REG_DSI_CTRL, msm_host->dma_cmd_ctrl_restore);
 
 	if (!(msg->flags & MIPI_DSI_MSG_USE_LPM))
@@ -2388,8 +2430,11 @@ void msm_dsi_host_cmd_xfer_commit(struct mipi_dsi_host *host, u32 dma_base,
 {
 	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
 
+	dsi_schedule_dma_cmd(msm_host);
 	dsi_write(msm_host, REG_DSI_DMA_BASE, dma_base);
 	dsi_write(msm_host, REG_DSI_DMA_LEN, len);
+	/* Ensure DMA schedule and buffer setup complete before triggering */
+	wmb();
 	dsi_write(msm_host, REG_DSI_TRIG_DMA, 1);
 
 	/* Make sure trigger happens */
