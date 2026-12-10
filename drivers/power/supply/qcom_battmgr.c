@@ -7,6 +7,7 @@
 #include <linux/auxiliary_bus.h>
 #include <linux/devm-helpers.h>
 #include <linux/hex.h>
+#include <linux/jiffies.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/nvmem-consumer.h>
@@ -20,6 +21,7 @@
 #include <linux/string.h>
 #include <linux/unaligned.h>
 #include <linux/units.h>
+#include <linux/workqueue.h>
 
 #define BATTMGR_CHEMISTRY_LEN	4
 #define BATTMGR_STRING_LEN	128
@@ -414,6 +416,8 @@ struct qcom_battmgr {
 	u8 xiaomi_verify_slave;
 
 	struct work_struct enable_work;
+	struct delayed_work xiaomi_keyboard_work;
+	unsigned int xiaomi_keyboard_retries;
 
 	/*
 	 * @lock is used to prevent concurrent power supply requests to the
@@ -422,7 +426,12 @@ struct qcom_battmgr {
 	struct mutex lock;
 };
 
+#define BATTMGR_XM_KEYBOARD_SYNC_MAX_RETRIES	10
+#define BATTMGR_XM_KEYBOARD_SYNC_RETRY_MS	500
+
 static struct qcom_battmgr *xiaomi_battmgr;
+static bool xiaomi_keyboard_attached;
+static bool xiaomi_keyboard_state_valid;
 static DEFINE_MUTEX(xiaomi_battmgr_lock);
 
 static int qcom_battmgr_request(struct qcom_battmgr *battmgr, void *data, size_t len)
@@ -468,7 +477,7 @@ static int qcom_battmgr_xiaomi_request_property(struct qcom_battmgr *battmgr, in
 	if (battmgr->variant != XIAOMI_BATTMGR_SM8550)
 		return -EOPNOTSUPP;
 
-	if (!battmgr->service_up)
+	if (!READ_ONCE(battmgr->service_up))
 		return -EAGAIN;
 
 	mutex_lock(&battmgr->lock);
@@ -487,22 +496,80 @@ static int qcom_battmgr_xiaomi_request_property(struct qcom_battmgr *battmgr, in
 	return ret;
 }
 
+static int qcom_battmgr_sync_keyboard_plugin(struct qcom_battmgr *battmgr)
+{
+	bool attached;
+	int ret;
+
+	mutex_lock(&xiaomi_battmgr_lock);
+	if (xiaomi_battmgr != battmgr || !xiaomi_keyboard_state_valid ||
+	    !READ_ONCE(battmgr->service_up)) {
+		mutex_unlock(&xiaomi_battmgr_lock);
+		return 0;
+	}
+
+	attached = xiaomi_keyboard_attached;
+	ret = qcom_battmgr_xiaomi_request_property(battmgr, BATTMGR_XM_PROPERTY_SET,
+						   BATTMGR_XM_KEYBOARD_PLUGIN,
+						   attached, NULL);
+	if (!ret) {
+		battmgr->xiaomi_keyboard_retries = 0;
+		dev_info(battmgr->dev, "synced Xiaomi keyboard plugin=%u\n", attached);
+	} else if (READ_ONCE(battmgr->service_up) &&
+		   ++battmgr->xiaomi_keyboard_retries <= BATTMGR_XM_KEYBOARD_SYNC_MAX_RETRIES) {
+		dev_warn(battmgr->dev,
+			 "failed to sync Xiaomi keyboard plugin=%u (%d), retrying (%u/%u)\n",
+			 attached, ret, battmgr->xiaomi_keyboard_retries,
+			 BATTMGR_XM_KEYBOARD_SYNC_MAX_RETRIES);
+		mod_delayed_work(system_wq, &battmgr->xiaomi_keyboard_work,
+				 msecs_to_jiffies(BATTMGR_XM_KEYBOARD_SYNC_RETRY_MS));
+	} else {
+		dev_err(battmgr->dev,
+			"failed to sync Xiaomi keyboard plugin=%u (%d)\n",
+			attached, ret);
+	}
+	mutex_unlock(&xiaomi_battmgr_lock);
+
+	return ret;
+}
+
+static void qcom_battmgr_xiaomi_keyboard_worker(struct work_struct *work)
+{
+	struct qcom_battmgr *battmgr =
+		container_of(work, struct qcom_battmgr, xiaomi_keyboard_work.work);
+
+	qcom_battmgr_sync_keyboard_plugin(battmgr);
+}
+
 int qcom_battmgr_set_keyboard_plugin(bool attached)
 {
 	struct qcom_battmgr *battmgr;
 	int ret;
 
 	mutex_lock(&xiaomi_battmgr_lock);
+	xiaomi_keyboard_attached = attached;
+	xiaomi_keyboard_state_valid = true;
+
 	battmgr = xiaomi_battmgr;
-	if (!battmgr) {
-		ret = -ENODEV;
-		goto out_unlock;
+	if (!battmgr || !READ_ONCE(battmgr->service_up)) {
+		mutex_unlock(&xiaomi_battmgr_lock);
+		return 0;
 	}
 
+	battmgr->xiaomi_keyboard_retries = 0;
 	ret = qcom_battmgr_xiaomi_request_property(battmgr, BATTMGR_XM_PROPERTY_SET,
 						   BATTMGR_XM_KEYBOARD_PLUGIN,
 						   attached, NULL);
-out_unlock:
+	if (!ret) {
+		cancel_delayed_work(&battmgr->xiaomi_keyboard_work);
+		dev_info(battmgr->dev, "set Xiaomi keyboard plugin=%u\n", attached);
+	} else if (READ_ONCE(battmgr->service_up)) {
+		dev_warn(battmgr->dev,
+			 "failed to set Xiaomi keyboard plugin=%u (%d), scheduling retry\n",
+			 attached, ret);
+		mod_delayed_work(system_wq, &battmgr->xiaomi_keyboard_work,
+				 msecs_to_jiffies(BATTMGR_XM_KEYBOARD_SYNC_RETRY_MS));
+	}
 	mutex_unlock(&xiaomi_battmgr_lock);
 
 	return ret;
@@ -2388,9 +2455,18 @@ static void qcom_battmgr_enable_worker(struct work_struct *work)
 	};
 	int ret;
 
+	mutex_lock(&battmgr->lock);
 	ret = qcom_battmgr_request(battmgr, &req, sizeof(req));
+	mutex_unlock(&battmgr->lock);
 	if (ret)
 		dev_err(battmgr->dev, "failed to request power notifications\n");
+
+	if (battmgr->variant == XIAOMI_BATTMGR_SM8550) {
+		mutex_lock(&xiaomi_battmgr_lock);
+		battmgr->xiaomi_keyboard_retries = 0;
+		mutex_unlock(&xiaomi_battmgr_lock);
+		qcom_battmgr_sync_keyboard_plugin(battmgr);
+	}
 }
 
 static void qcom_battmgr_pdr_notify(void *priv, int state)
@@ -2398,10 +2474,11 @@ static void qcom_battmgr_pdr_notify(void *priv, int state)
 	struct qcom_battmgr *battmgr = priv;
 
 	if (state == SERVREG_SERVICE_STATE_UP) {
-		battmgr->service_up = true;
+		WRITE_ONCE(battmgr->service_up, true);
 		schedule_work(&battmgr->enable_work);
 	} else {
-		battmgr->service_up = false;
+		WRITE_ONCE(battmgr->service_up, false);
+		cancel_delayed_work(&battmgr->xiaomi_keyboard_work);
 	}
 }
 
@@ -2458,6 +2535,16 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
 	if (ret < 0)
 		return dev_err_probe(dev, ret,
 				     "failed to init battery charge control thresholds\n");
+
+	ret = devm_delayed_work_autocancel(dev, &battmgr->xiaomi_keyboard_work,
+					   qcom_battmgr_xiaomi_keyboard_worker);
+	if (ret)
+		return ret;
+
+	ret = devm_work_autocancel(dev, &battmgr->enable_work,
+				   qcom_battmgr_enable_worker);
+	if (ret)
+		return ret;
 
 	if (battmgr->variant == XIAOMI_BATTMGR_SM8550) {
 		ret = devm_device_add_group(dev, &qcom_battmgr_xiaomi_attr_group);
@@ -2522,11 +2609,6 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
 			return dev_err_probe(dev, PTR_ERR(battmgr->wls_psy),
 					     "failed to register wireless charing power supply\n");
 	}
-
-	ret = devm_work_autocancel(dev, &battmgr->enable_work,
-				   qcom_battmgr_enable_worker);
-	if (ret)
-		return ret;
 
 	battmgr->client = devm_pmic_glink_client_alloc(dev, PMIC_GLINK_OWNER_BATTMGR,
 						       qcom_battmgr_callback,
