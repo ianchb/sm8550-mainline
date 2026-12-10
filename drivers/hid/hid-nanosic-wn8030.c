@@ -731,9 +731,9 @@ static void nanosic_wn8030_handle_vendor(struct nanosic_wn8030 *nanosic, u8 *buf
 
 			ret = qcom_battmgr_set_keyboard_plugin(plugin_attached);
 			if (ret)
-				dev_dbg(nanosic->dev,
-					"failed to notify keyboard plugin=%u: %d\n",
-					plugin_attached, ret);
+				dev_warn(nanosic->dev,
+					 "failed to notify keyboard plugin=%u: %d\n",
+					 plugin_attached, ret);
 
 			hinge_flags = plugin_attached ?
 				NANOSIC_HINGE_SAMPLE_ATTACHED : 0;
@@ -1593,17 +1593,24 @@ static int nanosic_wn8030_resume(struct device *dev)
 	msleep(25);
 
 	if (READ_ONCE(nanosic->suspended)) {
+		int ret;
+
 		dev_warn(dev, "timeout waiting for chip resume. Reseting chip...\n");
 		gpiod_set_value_cansleep(nanosic->reset_gpio, 1);
 		msleep(10);
 		gpiod_set_value_cansleep(nanosic->reset_gpio, 0);
 		msleep(20);
 		WRITE_ONCE(nanosic->suspended, false);
-		return nanosic_wn8030_load_fw(nanosic);
+		ret = nanosic_wn8030_load_fw(nanosic);
+		if (!ret && READ_ONCE(nanosic->keyboard_attached))
+			qcom_battmgr_set_keyboard_plugin(true);
+		return ret;
 	}
 
 	/* Wake up keyboard after MCU exits sleep */
 	nanosic_wn8030_set_kb_power(nanosic, true);
+	if (READ_ONCE(nanosic->keyboard_attached))
+		qcom_battmgr_set_keyboard_plugin(true);
 	schedule_work(&nanosic->input_state_work);
 
 	return 0;
