@@ -1590,6 +1590,7 @@ static void a6xx_recover(struct msm_gpu *gpu)
 	 */
 
 	a6xx_gpu->hung = true;
+	gmu->hung = true;
 
 	pm_runtime_dont_use_autosuspend(&gpu->pdev->dev);
 

@@ -344,7 +344,7 @@ static int a6xx_gmu_hfi_start(struct a6xx_gmu *gmu)
 	gmu_write(gmu, REG_A6XX_GMU_HFI_CTRL_INIT, 1);
 
 	ret = gmu_poll_timeout(gmu, REG_A6XX_GMU_HFI_CTRL_STATUS, val,
-		val & 1, 100, 10000);
+		val & 1, 100, 100000);
 	if (ret)
 		DRM_DEV_ERROR(gmu->dev, "Unable to start the HFI queues\n");
 
@@ -433,7 +433,7 @@ int a6xx_gmu_set_oob(struct a6xx_gmu *gmu, enum a6xx_gmu_oob_state state)
 	do {
 		/* Wait for the acknowledge interrupt */
 		ret = gmu_poll_timeout(gmu, REG_A6XX_GMU_GMU2HOST_INTR_INFO, val,
-			val & (1 << ack), 100, 10000);
+			val & (1 << ack), 100, 100000);
 
 		if (!ret)
 			break;
@@ -443,9 +443,12 @@ int a6xx_gmu_set_oob(struct a6xx_gmu *gmu, enum a6xx_gmu_oob_state state)
 
 		/* We may timeout because the GMU is temporarily wedged from
 		 * pending faults from the GPU and we are taking a devcoredump.
-		 * Wait until the MMU is resumed and try again.
+		 * Wait until the MMU is resumed and try again, with a bound so
+		 * we never hang forever.
 		 */
-		wait_for_completion(&a6xx_gpu->base.fault_coredump_done);
+		if (!wait_for_completion_timeout(&a6xx_gpu->base.fault_coredump_done,
+						 msecs_to_jiffies(2000)))
+			break;
 	} while (true);
 
 	if (ret)
@@ -1167,6 +1170,10 @@ static void a6xx_gmu_force_off(struct a6xx_gmu *gmu)
 
 	/* Halt the gmu cm3 core */
 	gmu_write(gmu, REG_A6XX_GMU_CM3_SYSRESET, 1);
+
+	/* Force a clean cold boot on next resume after a hang */
+	if (adreno_is_a7xx(adreno_gpu))
+		a6xx_cx_misc_write(a6xx_gpu, REG_A7XX_CX_MISC_TCM_RET_CNTL, 0);
 
 	adreno_gpu->funcs->bus_halt(adreno_gpu, true);
 

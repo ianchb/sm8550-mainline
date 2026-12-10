@@ -472,8 +472,11 @@ static void recover_worker(struct kthread_work *work)
 	unsigned int noreclaim_flag;
 	struct task_struct *task;
 	int i;
+	bool hw_init_failed;
 
 	mutex_lock(&gpu->lock);
+
+	hw_init_failed = gpu->needs_hw_init;
 
 	DRM_DEV_ERROR(dev->dev, "%s: hangcheck recover!\n", gpu->name);
 
@@ -481,32 +484,55 @@ static void recover_worker(struct kthread_work *work)
 
 	/*
 	 * If the submit retired while we were waiting for the worker to run,
-	 * or waiting to acquire the gpu lock, then nothing more to do.
+	 * or waiting to acquire the gpu lock, then nothing more to do unless
+	 * hw_init previously failed and pending submits still need recovery.
 	 */
-	if (!submit)
-		goto out_unlock;
+	if (!submit) {
+		if (!hw_init_failed)
+			goto out_unlock;
 
-	/* Increment the fault counts */
-	submit->queue->faults++;
+		pm_runtime_get_sync(&gpu->pdev->dev);
+		priv->disable_err_irq = false;
+		gpu->funcs->recover(gpu);
 
-	task = get_pid_task(submit->pid, PIDTYPE_PID);
-	if (!task)
-		gpu->global_faults++;
-	else {
-		struct msm_gem_vm *vm = to_msm_vm(submit->vm);
+		if (gpu->needs_hw_init) {
+			for (i = 0; i < gpu->nr_rings; i++) {
+				struct msm_ringbuffer *ring = gpu->rb[i];
 
-		vm->faults++;
+				ring->memptrs->fence = ring->fctx->last_fence;
+				msm_update_fence(ring->fctx, ring->memptrs->fence);
+			}
+			retire_submits(gpu);
+			pm_runtime_put(&gpu->pdev->dev);
+			goto out_unlock;
+		}
 
-		/*
-		 * If userspace has opted-in to VM_BIND (and therefore userspace
-		 * management of the VM), faults mark the VM as unusable. This
-		 * matches vulkan expectations (vulkan is the main target for
-		 * VM_BIND).
-		 */
-		if (!vm->managed)
-			msm_gem_vm_unusable(submit->vm);
+		goto replay_submits;
+	}
 
-		put_task_struct(task);
+	if (!hw_init_failed) {
+		/* Increment the fault counts */
+		submit->queue->faults++;
+
+		task = get_pid_task(submit->pid, PIDTYPE_PID);
+		if (!task)
+			gpu->global_faults++;
+		else {
+			struct msm_gem_vm *vm = to_msm_vm(submit->vm);
+
+			vm->faults++;
+
+			/*
+			 * If userspace has opted-in to VM_BIND (and therefore userspace
+			 * management of the VM), faults mark the VM as unusable. This
+			 * matches vulkan expectations (vulkan is the main target for
+			 * VM_BIND).
+			 */
+			if (!vm->managed)
+				msm_gem_vm_unusable(submit->vm);
+
+			put_task_struct(task);
+		}
 	}
 
 	noreclaim_flag = memalloc_noreclaim_save();
@@ -546,9 +572,10 @@ static void recover_worker(struct kthread_work *work)
 
 		/*
 		 * For the current (faulting?) ring/submit advance the fence by
-		 * one more to clear the faulting submit
+		 * one more to clear the faulting submit, unless hw_init never
+		 * ran (GMU init failure rather than a bad userspace submit).
 		 */
-		if (ring == cur_ring)
+		if (ring == cur_ring && !hw_init_failed)
 			ring->memptrs->fence = ++fence;
 
 		msm_update_fence(ring->fctx, fence);
@@ -558,9 +585,23 @@ static void recover_worker(struct kthread_work *work)
 
 	gpu->funcs->recover(gpu);
 
+	if (gpu->needs_hw_init) {
+		/* Recovery still failed to bring up HW; signal fences to avoid hangs */
+		for (i = 0; i < gpu->nr_rings; i++) {
+			struct msm_ringbuffer *ring = gpu->rb[i];
+
+			ring->memptrs->fence = ring->fctx->last_fence;
+			msm_update_fence(ring->fctx, ring->memptrs->fence);
+		}
+		retire_submits(gpu);
+		pm_runtime_put(&gpu->pdev->dev);
+		goto out_unlock;
+	}
+
 	/* retire completed submits, plus the one that hung: */
 	retire_submits(gpu);
 
+replay_submits:
 	/*
 	 * Replay all remaining submits starting with highest priority
 	 * ring
@@ -597,7 +638,14 @@ void msm_gpu_fault_crashstate_capture(struct msm_gpu *gpu, struct msm_gpu_fault_
 	char *comm = NULL, *cmd = NULL;
 	unsigned int noreclaim_flag;
 
-	mutex_lock(&gpu->lock);
+	/*
+	 * Avoid AB-BA deadlock with recover_worker() / msm_gpu_submit(), which
+	 * hold gpu->lock while waiting on fault_coredump_done inside GMU/HFI
+	 * helpers. If gpu->lock is already held, skip the duplicate fault
+	 * coredump so the SMMU stall is released immediately.
+	 */
+	if (!mutex_trylock(&gpu->lock))
+		return;
 
 	submit = find_submit(cur_ring, cur_ring->memptrs->fence + 1);
 	if (submit && submit->fault_dumped)
@@ -794,12 +842,28 @@ void msm_gpu_submit(struct msm_gpu *gpu, struct msm_gem_submit *submit)
 {
 	struct msm_ringbuffer *ring = submit->ring;
 	unsigned long flags;
+	int ret;
 
 	WARN_ON(!mutex_is_locked(&gpu->lock));
 
 	pm_runtime_get_sync(&gpu->pdev->dev);
 
-	msm_gpu_hw_init(gpu);
+	ret = msm_gpu_hw_init(gpu);
+	if (ret) {
+		bool gpu_idle;
+
+		mutex_lock(&gpu->active_lock);
+		gpu_idle = !gpu->active_submits;
+		mutex_unlock(&gpu->active_lock);
+
+		if (gpu_idle && gpu->funcs->recover) {
+			DRM_DEV_ERROR(gpu->dev->dev,
+				      "%s: hw_init failed (%d), recovering GPU/GMU\n",
+				      gpu->name, ret);
+			gpu->funcs->recover(gpu);
+			ret = msm_gpu_hw_init(gpu);
+		}
+	}
 
 	submit->seqno = submit->hw_fence->seqno;
 
@@ -822,8 +886,15 @@ void msm_gpu_submit(struct msm_gpu *gpu, struct msm_gem_submit *submit)
 	gpu->active_submits++;
 	mutex_unlock(&gpu->active_lock);
 
-	gpu->funcs->submit(gpu, submit);
-	submit->ring->cur_ctx_seqno = submit->queue->ctx->seqno;
+	if (!ret) {
+		gpu->funcs->submit(gpu, submit);
+		submit->ring->cur_ctx_seqno = submit->queue->ctx->seqno;
+	} else {
+		DRM_DEV_ERROR(gpu->dev->dev,
+			      "%s: hw_init still failed (%d), queuing recovery\n",
+			      gpu->name, ret);
+		kthread_queue_work(gpu->worker, &gpu->recover_work);
+	}
 
 	pm_runtime_put(&gpu->pdev->dev);
 	hangcheck_timer_reset(gpu);
