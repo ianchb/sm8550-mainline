@@ -18,6 +18,7 @@
 #include <linux/of.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
+#include <linux/pm.h>
 #include <linux/regulator/consumer.h>
 #include <linux/sysfs.h>
 
@@ -179,6 +180,26 @@ static int fpc1553_set_power(struct fpc1553 *fpc, bool enable)
 	return 0;
 }
 
+static void fpc1553_sync_irq_wake(struct fpc1553 *fpc)
+{
+	bool want_wake = fpc->irq_requested && fpc->prepared &&
+			 fpc->irq_enabled && fpc->wakeup_enabled &&
+			 device_may_wakeup(fpc->dev);
+	int ret;
+
+	if (want_wake == fpc->irq_wake)
+		return;
+
+	ret = irq_set_irq_wake(fpc->irq, want_wake ? 1 : 0);
+	if (ret) {
+		dev_warn(fpc->dev, "failed to %s IRQ wake: %d\n",
+			 want_wake ? "enable" : "disable", ret);
+		return;
+	}
+
+	fpc->irq_wake = want_wake;
+}
+
 static int fpc1553_prepare(struct fpc1553 *fpc, bool enable)
 {
 	int ret = 0;
@@ -191,16 +212,6 @@ static int fpc1553_prepare(struct fpc1553 *fpc, bool enable)
 		ret = fpc1553_request_irq(fpc);
 		if (ret)
 			goto out;
-		if (fpc->irq_requested && !fpc->irq_wake) {
-			ret = irq_set_irq_wake(fpc->irq, 1);
-			if (ret) {
-				dev_warn(fpc->dev, "failed to enable IRQ wake: %d\n",
-					 ret);
-				ret = 0;
-			} else {
-				fpc->irq_wake = true;
-			}
-		}
 
 		ret = fpc1553_select_reset(fpc, false);
 		if (ret)
@@ -212,13 +223,17 @@ static int fpc1553_prepare(struct fpc1553 *fpc, bool enable)
 		ret = fpc1553_select_reset(fpc, true);
 		if (!ret)
 			ret = fpc1553_hw_reset(fpc);
-		if (!ret)
+		if (!ret) {
 			fpc->prepared = true;
-		else
+			fpc1553_sync_irq_wake(fpc);
+		} else {
 			goto err_resources;
+		}
 	} else {
 		if (!fpc->prepared)
 			goto out;
+		fpc->prepared = false;
+		fpc1553_sync_irq_wake(fpc);
 		if (fpc->irq_requested && fpc->irq_enabled) {
 			disable_irq(fpc->irq);
 			fpc->irq_enabled = false;
@@ -226,7 +241,6 @@ static int fpc1553_prepare(struct fpc1553 *fpc, bool enable)
 		ret = fpc1553_select_reset(fpc, false);
 		if (!ret)
 			ret = fpc1553_set_power(fpc, false);
-		fpc->prepared = false;
 	}
 	goto out;
 
@@ -274,11 +288,13 @@ static ssize_t irq_enable_store(struct device *dev,
 
 	mutex_lock(&fpc->lock);
 	if (buf[0] == '0' && fpc->irq_requested && fpc->irq_enabled) {
-		disable_irq(fpc->irq);
 		fpc->irq_enabled = false;
+		fpc1553_sync_irq_wake(fpc);
+		disable_irq(fpc->irq);
 	} else if (buf[0] == '1' && fpc->irq_requested && !fpc->irq_enabled) {
 		enable_irq(fpc->irq);
 		fpc->irq_enabled = true;
+		fpc1553_sync_irq_wake(fpc);
 	}
 	mutex_unlock(&fpc->lock);
 	return count;
@@ -292,6 +308,7 @@ static ssize_t wakeup_enable_store(struct device *dev,
 
 	mutex_lock(&fpc->lock);
 	fpc->wakeup_enabled = sysfs_streq(buf, "enable");
+	fpc1553_sync_irq_wake(fpc);
 	mutex_unlock(&fpc->lock);
 	return count;
 }
@@ -614,6 +631,29 @@ static void fpc1553_remove(struct platform_device *pdev)
 	device_init_wakeup(&pdev->dev, false);
 }
 
+static int fpc1553_suspend(struct device *dev)
+{
+	struct fpc1553 *fpc = dev_get_drvdata(dev);
+
+	mutex_lock(&fpc->lock);
+	fpc1553_sync_irq_wake(fpc);
+	mutex_unlock(&fpc->lock);
+	return 0;
+}
+
+static int fpc1553_resume(struct device *dev)
+{
+	struct fpc1553 *fpc = dev_get_drvdata(dev);
+
+	mutex_lock(&fpc->lock);
+	fpc1553_sync_irq_wake(fpc);
+	mutex_unlock(&fpc->lock);
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(fpc1553_pm_ops, fpc1553_suspend,
+				fpc1553_resume);
+
 static const struct of_device_id fpc1553_of_match[] = {
 	{ .compatible = "fpc,fpc1020" },
 	{ }
@@ -626,6 +666,7 @@ static struct platform_driver fpc1553_driver = {
 	.driver = {
 		.name = "fpc1553",
 		.of_match_table = fpc1553_of_match,
+		.pm = pm_sleep_ptr(&fpc1553_pm_ops),
 	},
 };
 module_platform_driver(fpc1553_driver);
