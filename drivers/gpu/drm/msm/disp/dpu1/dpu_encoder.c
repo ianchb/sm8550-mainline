@@ -2262,14 +2262,14 @@ static int dpu_encoder_seamless_wait_for_active(
 		if (line < 0)
 			continue;
 
-		for (retry = 0; retry < 15; retry++) {
+		for (retry = 0; retry < 40; retry++) {
 			if (line > active_start && line < active_end)
 				break;
-			udelay(2000);
+			usleep_range(1000, 1200);
 			line = phys->ops.get_line_count(phys);
 		}
 
-		if (retry == 15)
+		if (retry == 40)
 			return -ETIMEDOUT;
 	}
 
@@ -2315,6 +2315,22 @@ static void dpu_encoder_seamless_kickoff_pre(
 		if (ret)
 			DPU_ERROR("failed to wait for video active: %d\n", ret);
 	}
+
+	/*
+	 * Arm DSI timing double-buffering + REG_DSI_TIMING_FLUSH and program
+	 * both DPU INTF timing engines only once we are inside the safe active
+	 * window, so DSI0/DSI1, DPU INTF_1/INTF_2, and the panel DCS command
+	 * all latch on the exact same VSYNC boundary.
+	 */
+	ret = dpu_encoder_prepare_seamless_mode(drm_enc, drm_enc->crtc->state,
+						old_mode);
+	if (ret) {
+		DPU_ERROR("failed to prepare seamless mode on encoder %u: %d\n",
+			  drm_enc->base.id, ret);
+		return;
+	}
+
+	dpu_encoder_seamless_pre_kickoff(drm_enc, old_mode, new_mode);
 }
 
 bool dpu_encoder_seamless_mode_valid(struct drm_encoder *drm_enc,

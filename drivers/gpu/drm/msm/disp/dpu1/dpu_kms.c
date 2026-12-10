@@ -523,25 +523,16 @@ static void dpu_kms_prepare_commit(struct msm_kms *kms,
 
 	for_each_new_crtc_in_state(state, crtc, new_crtc_state, i) {
 		struct dpu_crtc_state *cstate = to_dpu_crtc_state(new_crtc_state);
-		struct drm_encoder *encoder;
 
 		if (!cstate->seamless_mode_changed || new_crtc_state->mode_changed)
 			continue;
 
-		drm_for_each_encoder_mask(encoder, crtc->dev,
-					  new_crtc_state->encoder_mask) {
-			int ret = dpu_encoder_prepare_seamless_mode(
-				encoder, new_crtc_state, &cstate->seamless_old_mode);
-
-			if (ret) {
-				DPU_ERROR("failed to prepare seamless mode on encoder %u: %d\n",
-					  encoder->base.id, ret);
-				cstate->seamless_mode_changed = false;
-				break;
-			}
-
-			cstate->seamless_mode_prepared = true;
-		}
+		/*
+		 * Defer DSI timing programming (REG_DSI_TIMING_FLUSH) until
+		 * dpu_encoder_seamless_kickoff_pre() has waited for the active
+		 * display window so DSI, DPU, and panel latch on the same VSYNC.
+		 */
+		cstate->seamless_mode_prepared = true;
 	}
 }
 
@@ -551,29 +542,11 @@ static void dpu_kms_flush_commit(struct msm_kms *kms, unsigned crtc_mask)
 	struct drm_crtc *crtc;
 
 	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask) {
-		struct dpu_crtc_state *cstate = to_dpu_crtc_state(crtc->state);
-		struct drm_encoder *encoder;
-
 		if (!crtc->state->active)
 			continue;
 
-		if (cstate->seamless_mode_prepared) {
-			drm_for_each_encoder_mask(encoder, crtc->dev,
-						  crtc->state->encoder_mask)
-				dpu_encoder_seamless_pre_kickoff(encoder,
-						&cstate->seamless_old_mode,
-						&crtc->state->adjusted_mode);
-		}
-
 		trace_dpu_kms_commit(DRMID(crtc));
 		dpu_crtc_commit_kickoff(crtc);
-
-		if (cstate->seamless_mode_prepared) {
-			drm_for_each_encoder_mask(encoder, crtc->dev,
-						  crtc->state->encoder_mask)
-				dpu_encoder_complete_seamless_mode(encoder);
-			cstate->seamless_mode_prepared = false;
-		}
 	}
 }
 
@@ -584,8 +557,19 @@ static void dpu_kms_complete_commit(struct msm_kms *kms, unsigned crtc_mask)
 
 	DPU_ATRACE_BEGIN("kms_complete_commit");
 
-	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask)
+	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask) {
+		struct dpu_crtc_state *cstate = to_dpu_crtc_state(crtc->state);
+		struct drm_encoder *encoder;
+
+		if (cstate->seamless_mode_prepared) {
+			drm_for_each_encoder_mask(encoder, crtc->dev,
+						  crtc->state->encoder_mask)
+				dpu_encoder_complete_seamless_mode(encoder);
+			cstate->seamless_mode_prepared = false;
+		}
+
 		dpu_crtc_complete_commit(crtc);
+	}
 
 	DPU_ATRACE_END("kms_complete_commit");
 }

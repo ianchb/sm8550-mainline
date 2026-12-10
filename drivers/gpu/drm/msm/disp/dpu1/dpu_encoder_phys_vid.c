@@ -413,7 +413,8 @@ static void dpu_encoder_phys_vid_prepare_seamless_mode(
 	dpu_encoder_phys_vid_setup_timing_engine(phys_enc);
 
 	single_flush = dpu_encoder_phys_vid_needs_single_flush(phys_enc);
-	if (!single_flush || dpu_encoder_phys_vid_is_master(phys_enc)) {
+	if (phys_enc->dpu_kms->catalog->mdss_ver->core_major_ver >= 5 ||
+	    !single_flush || dpu_encoder_phys_vid_is_master(phys_enc)) {
 		ctl->ops.update_pending_flush_intf(ctl,
 						   phys_enc->hw_intf->idx);
 		if (ctl->ops.update_pending_flush_merge_3d &&

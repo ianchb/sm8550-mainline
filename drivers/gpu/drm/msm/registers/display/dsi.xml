@@ -281,6 +281,11 @@ xsi:schemaLocation="https://gitlab.freedesktop.org/freedreno/ rules-fd.xsd">
 	<reg32 offset="0x000ac" name="LANE_SWAP_CTRL">
 		<bitfield name="DLN_SWAP_SEL" low="0" high="2" type="dsi_lane_swap"/>
 	</reg32>
+	<!-- Logical offset after the 6G register shift; physical 0x100. -->
+	<reg32 offset="0x000fc" name="DMA_SCHEDULE_CTRL">
+		<bitfield name="LINE_NO" low="0" high="15" type="uint"/>
+		<bitfield name="ENABLE" pos="28" type="boolean"/>
+	</reg32>
 	<reg32 offset="0x00108" name="ERR_INT_MASK0"/>
 	<reg32 offset="0x0010c" name="INTR_CTRL" type="DSI_IRQ"/>
 	<reg32 offset="0x00114" name="RESET"/>
