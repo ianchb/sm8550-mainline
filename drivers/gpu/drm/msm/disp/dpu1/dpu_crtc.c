@@ -1453,6 +1453,10 @@ static int dpu_crtc_assign_resources(struct drm_crtc *crtc,
 
 	dpu_rm_release(global_state, crtc);
 
+	cstate = to_dpu_crtc_state(crtc_state);
+	memset(cstate->mixers, 0, sizeof(cstate->mixers));
+	cstate->num_mixers = 0;
+
 	if (!crtc_state->enable)
 		return 0;
 
@@ -1461,8 +1465,6 @@ static int dpu_crtc_assign_resources(struct drm_crtc *crtc,
 			     crtc_state->crtc, &topology);
 	if (ret)
 		return ret;
-
-	cstate = to_dpu_crtc_state(crtc_state);
 
 	num_ctl = dpu_rm_get_assigned_resources(&dpu_kms->rm, global_state,
 						crtc_state->crtc,
@@ -1536,9 +1538,11 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
 
 	bool needs_dirtyfb = dpu_crtc_needs_dirtyfb(crtc_state);
 
-	/* don't reallocate resources if only ACTIVE has beeen changed */
-	if (crtc_state->mode_changed || crtc_state->connectors_changed ||
-	    crtc_state->color_mgmt_changed) {
+	/*
+	 * Don't reallocate resources if only ACTIVE or in-place color
+	 * management properties changed without a modeset.
+	 */
+	if (crtc_state->mode_changed || crtc_state->connectors_changed) {
 		rc = dpu_crtc_assign_resources(crtc, crtc_state);
 		if (rc < 0)
 			return rc;

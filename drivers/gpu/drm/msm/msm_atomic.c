@@ -197,8 +197,10 @@ int msm_atomic_check(struct drm_device *dev, struct drm_atomic_commit *state)
 	 */
 	for_each_oldnew_crtc_in_state(state, crtc, old_crtc_state,
 				      new_crtc_state, i) {
-		if ((old_crtc_state->ctm && !new_crtc_state->ctm) ||
-		    (!old_crtc_state->ctm && new_crtc_state->ctm)) {
+		bool old_dspp = old_crtc_state->ctm || old_crtc_state->gamma_lut;
+		bool new_dspp = new_crtc_state->ctm || new_crtc_state->gamma_lut;
+
+		if (old_dspp != new_dspp) {
 			new_crtc_state->mode_changed = true;
 			state->allow_modeset = true;
 		}
