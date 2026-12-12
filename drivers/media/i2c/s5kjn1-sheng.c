@@ -2045,7 +2045,7 @@ MODULE_DEVICE_TABLE(of, s5kjn1_of_match);
 
 static struct i2c_driver s5kjn1_i2c_driver = {
 	.driver = {
-		.name = "s5kjn1",
+		.name = "s5kjn1-sheng",
 		.pm = &s5kjn1_pm_ops,
 		.of_match_table = s5kjn1_of_match,
 	},
