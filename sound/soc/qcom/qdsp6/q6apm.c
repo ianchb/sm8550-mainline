@@ -900,6 +900,12 @@ static int apm_probe(gpr_device_t *gdev)
 	dev_set_drvdata(dev, apm);
 	g_apm = apm;
 
+	/*
+	 * The GPR service can be registered before the audio DSP has finished
+	 * booting.  A SPF state query sent too early gets no response and blocks
+	 * the probe for the full command timeout, so give the DSP a moment.
+	 */
+	msleep(20);
 	q6apm_get_apm_state(apm);
 
 	ret = snd_soc_register_component(dev, &q6apm_audio_component, NULL, 0);
