@@ -385,14 +385,38 @@ int dsi_link_clk_set_rate_6g(struct msm_dsi_host *msm_host)
 {
 	unsigned long byte_intf_clk_rate;
 	long rounded_byte_clk_rate;
+	struct clk *pclk_src, *pixel_pll = NULL;
+	bool pixel_enabled = false;
 	int ret;
+
+	/*
+	 * The pixel RCG uses clk_pixel_ops, which always writes the hardware
+	 * update bit.  That update only completes while the RCG is running, but
+	 * the pixel clock is normally only enabled later, in
+	 * dsi_link_clk_enable().  dev_pm_opp_set_rate() below changes the shared
+	 * DSI PHY VCO and therefore re-rates the pixel RCG as a side effect, so
+	 * program the PLL and keep the pixel clock enabled for the whole
+	 * function.
+	 */
+	pclk_src = clk_get_parent(msm_host->pixel_clk);
+	if (pclk_src)
+		pixel_pll = clk_get_parent(pclk_src);
+	if (pixel_pll)
+		clk_set_rate(pixel_pll, msm_host->pixel_clk_rate);
+
+	if (!clk_prepare_enable(msm_host->pixel_clk))
+		pixel_enabled = true;
+	else
+		dev_warn(&msm_host->pdev->dev,
+			 "failed to enable pixel clk for the rate change\n");
 
 	rounded_byte_clk_rate = clk_round_rate(msm_host->byte_clk,
 					       msm_host->byte_clk_rate);
 	if (rounded_byte_clk_rate < 0) {
 		pr_err("%s: failed to round byte clock rate, %ld\n",
 		       __func__, rounded_byte_clk_rate);
-		return rounded_byte_clk_rate;
+		ret = rounded_byte_clk_rate;
+		goto out_disable;
 	}
 
 	msm_host->byte_clk_rate = rounded_byte_clk_rate;
@@ -404,13 +428,13 @@ int dsi_link_clk_set_rate_6g(struct msm_dsi_host *msm_host)
 				  msm_host->byte_clk_rate);
 	if (ret) {
 		pr_err("%s: dev_pm_opp_set_rate failed %d\n", __func__, ret);
-		return ret;
+		goto out_disable;
 	}
 
 	ret = clk_set_rate(msm_host->pixel_clk, msm_host->pixel_clk_rate);
 	if (ret) {
 		pr_err("%s: Failed to set rate pixel clk, %d\n", __func__, ret);
-		return ret;
+		goto out_disable;
 	}
 
 	if (msm_host->byte_intf_clk) {
@@ -422,11 +446,17 @@ int dsi_link_clk_set_rate_6g(struct msm_dsi_host *msm_host)
 		if (ret) {
 			pr_err("%s: Failed to set rate byte intf clk, %d\n",
 			       __func__, ret);
-			return ret;
+			goto out_disable;
 		}
 	}
 
-	return 0;
+	ret = 0;
+
+out_disable:
+	if (pixel_enabled)
+		clk_disable_unprepare(msm_host->pixel_clk);
+
+	return ret;
 }
 
 int dsi_link_clk_set_rate_6g_v2_9(struct msm_dsi_host *msm_host)
