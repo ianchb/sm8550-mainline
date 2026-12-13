@@ -2705,6 +2705,10 @@ int cs35l43_probe(struct cs35l43_private *cs35l43,
 	if (IS_ERR(cs35l43->reset_gpio)) {
 		ret = PTR_ERR(cs35l43->reset_gpio);
 		cs35l43->reset_gpio = NULL;
+		if (ret == -EPROBE_DEFER) {
+			/* The GPIO controller may probe after us. */
+			goto err;
+		}
 		if (ret == -EBUSY) {
 			dev_info(cs35l43->dev,
 				 "Reset line busy, assuming shared reset\n");
