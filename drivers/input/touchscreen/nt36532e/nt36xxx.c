@@ -175,7 +175,7 @@ static ssize_t nvt_thp_raw_write(struct file *file, const char __user *buf,
 	WRITE_ONCE(ts->thp_capture_enabled, enable);
 	mutex_unlock(&ts->thp_lock);
 	wake_up_interruptible(&ts->thp_stream_wait);
-	NVT_ERR("THP passive capture %s, event buffer 0x%06X\n",
+	NVT_LOG("THP passive capture %s, event buffer 0x%06X\n",
 		enable ? "enabled" : "disabled", ts->mmap->EVENT_BUF_ADDR);
 
 	return count;
@@ -262,7 +262,7 @@ static ssize_t nvt_thp_stylus_write(struct file *file,
 	if (ret)
 		return ret;
 
-	NVT_ERR("THP stylus scanning mode %u\n", mode);
+	NVT_LOG("THP stylus scanning mode %u\n", mode);
 	return count;
 }
 
@@ -1637,7 +1637,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	while (!ts->panel_on) {
 		if(retry_count > 5) {
 			ret = -EPROBE_DEFER;
-			NVT_ERR("panel wait failed, ret=%d\n", ret);
+			NVT_LOG("panel wait failed, ret=%d\n", ret);
 			goto err_panelwait_failed;
 		}
 		NVT_LOG("panel is off, retry=%d\n", retry_count);
